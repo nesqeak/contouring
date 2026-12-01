@@ -55,6 +55,11 @@ button:focus-visible,input:focus-visible,select:focus-visible,a:focus-visible{ou
 .add{display:flex;justify-content:center;padding-top:6px}
 .disclaimer{border-top:1px solid var(--line);padding-top:14px;color:var(--muted);font-size:.84rem;text-align:center}
 .disclaimer b{color:var(--warn);font-weight:600}
+.privacy{max-width:760px;margin:3vh auto 40px;display:grid;gap:10px;justify-items:start}
+.privacy h1{font-size:1.6rem;margin:6px 0 0}
+.privacy h2{font-size:1rem;margin:10px 0 0;text-transform:none;letter-spacing:0;color:var(--fg);font-weight:600}
+.privacy p,.privacy ul{margin:0;max-width:70ch}
+.privacy ul{padding-left:1.2em}
 
 /* ---- fenêtres ---- */
 .modal-back{position:fixed;inset:0;background:var(--overlay);display:flex;align-items:flex-start;justify-content:center;padding:5vh 16px;overflow:auto;z-index:20}

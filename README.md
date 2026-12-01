@@ -27,6 +27,12 @@ Toutes les pages portent un bandeau avec le logo des HCL et le titre « Platefor
 
 Les mots de passe sont stockés hachés (PBKDF2-SHA-256, 150 000 itérations, sel aléatoire). Les comptes et les résultats Dice sont enregistrés dans la base partagée de l'Artifact (collections `comptes` et `resultats`) ou, sur le site statique, dans le navigateur. Le stockage passe par `js/accounts.js`, qui isole ces opérations pour pouvoir brancher plus tard un serveur (Supabase, serveur des HCL). Les contours en cours restent dans le navigateur, propres à chaque compte.
 
+### Protection des données personnelles
+
+Une page **Protection des données personnelles** (`#/confidentialite`), accessible sans connexion depuis le pied de page de l'accueil et depuis la complétion du profil, donne la mention d'information RGPD (responsable, finalité, base légale, données, destinataires, durée de conservation, droits, contact du DPO). Les éléments encore à arrêter (service, hébergeur, durée de conservation) se modifient dans la constante `PRIVACY` de `js/app.js`.
+
+Les polices IBM Plex sont hébergées avec le site (`fonts/`, `css/fonts.css`, licence SIL OFL 1.1) : la page n'appelle plus Google Fonts, qui recevait l'adresse IP des visiteurs.
+
 ### Menu principal
 
 Les dossiers sont classés par localisation tumorale (Crâne, ORL, Sein, Poumon, Œsophage, Foie, Pancréas, Rein, Col utérin, Endomètre, Vessie, Prostate, Rectum, Canal anal, Os). Chaque localisation se replie ou se déplie d'un clic sur son nom (boutons **Tout déplier** et **Tout replier** ; l'état est retenu dans le navigateur, et une localisation avec des dossiers est dépliée par défaut). Chaque ligne donne accès à :
@@ -89,6 +95,7 @@ Pour chaque dossier : tableau des Dice par validation, courbes de progression av
 | Chemin | Contenu |
 |---|---|
 | `index.html`, `css/app.css` | page et styles |
+| `css/fonts.css`, `fonts/` | polices IBM Plex hébergées avec le site (licence SIL OFL 1.1, `fonts/OFL.txt`) |
 | `js/dicom.js` | lecture DICOM, volume CT, RTSTRUCT, rastérisation |
 | `js/viewer.js` | visionneuse, outils de contourage, validation et Dice |
 | `js/history.js` | historique, courbes, export PDF |
