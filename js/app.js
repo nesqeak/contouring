@@ -138,7 +138,7 @@ async function renderHome(){
     <div id="cats" style="display:grid;gap:14px"></div>
     ${admin?`<div class="add"><button class="btn primary" id="add">Ajouter un dossier</button></div>
     <div class="hint" style="text-align:center;margin-top:-12px">${shared?'Stockage partagé : les dossiers ajoutés sont visibles par toutes les personnes ayant accès à la plateforme.':'Version locale : les dossiers et les comptes restent dans ce navigateur.'}</div>`:''}
-    <footer class="disclaimer"><b>Avertissement :</b> cette plateforme est destinée exclusivement à la formation. Elle ne doit pas être utilisée pour la planification clinique des traitements.</footer>
+    <footer class="disclaimer"><b>Avertissement :</b> cette plateforme est destinée exclusivement à la formation. Elle ne doit pas être utilisée pour la planification clinique des traitements.<br><a href="#/confidentialite">Protection des données personnelles</a></footer>
   </div>`;
   const cats=page.querySelector('#cats');
   const extra=[...new Set(list.map(d=>d.category).filter(c=>!CATEGORIES.includes(c)))];
@@ -377,7 +377,7 @@ async function renderLogin(){
       <div class="hint" id="l-hint">Première connexion : saisissez votre adresse e-mail et le code d'activation à 8 chiffres transmis par l'administrateur (laissez le mot de passe vide).</div>
       <div class="pw-err" aria-live="polite"></div>
       <button class="btn primary">Se connecter</button></form>`}
-    <footer class="disclaimer"><b>Avertissement :</b> cette plateforme est destinée exclusivement à la formation. Elle ne doit pas être utilisée pour la planification clinique des traitements.</footer>
+    <footer class="disclaimer"><b>Avertissement :</b> cette plateforme est destinée exclusivement à la formation. Elle ne doit pas être utilisée pour la planification clinique des traitements.<br><a href="#/confidentialite">Protection des données personnelles</a></footer>
   </div>`;
   const f=page.querySelector('form'); if(!f) return;
   const errEl=f.querySelector('.pw-err'), btn=f.querySelector('button');
@@ -418,6 +418,7 @@ function profileSetup(){
       ${st?`<div class="field"><label for="p-year">Année de début d'internat</label><select id="p-year"><option value="">— Choisir —</option>${yearOpts()}</select></div>`:''}
       ${hasPw?'':pwFields()}
       <div class="notice">Une fois validées, ces informations ne pourront plus être modifiées, en dehors du mot de passe.</div>
+      <div class="hint">Ces informations servent au suivi de votre formation. <a href="#/confidentialite" target="_blank" rel="noopener">Protection de vos données personnelles</a></div>
       <div class="pw-err" aria-live="polite"></div>
       <div class="actions"><button class="btn" data-x>Se déconnecter</button><button class="btn primary" data-ok>Valider mon profil</button></div>`);
     m.$('[data-x]').onclick=()=>{ m.close(); Accounts.logout(); go('#/'); };
@@ -618,6 +619,40 @@ async function renderAdmins(){
 }
 
 // ---- navigation ----
+// ---- mention d'information RGPD (art. 13 du RGPD), accessible sans connexion ----
+// Les éléments encore à arrêter (service, hébergeur, durée de conservation) se modifient ici.
+const PRIVACY={
+  service:"service de radiothérapie des Hospices Civils de Lyon",
+  conservation:"6 ans après la création du compte",
+  hebergeur:"un hébergeur sécurisé situé dans l'Union européenne",
+  dpo:"dpo@chu-lyon.fr",
+};
+function renderPrivacy(){
+  const P=PRIVACY;
+  page.innerHTML=siteHeader()+`<div class="privacy">
+    <a class="btn" href="#/">← Retour</a>
+    <h1>Protection des données personnelles</h1>
+    <p>Les dossiers d'entraînement (images, structures, histoires cliniques) sont totalement anonymisés : ils ne contiennent aucune donnée personnelle de patient. Les seules données personnelles traitées sont celles des utilisateurs de la plateforme.</p>
+    <h2>Responsable du traitement</h2>
+    <p>Hospices Civils de Lyon (HCL). Mise en œuvre : ${esc(P.service)}.</p>
+    <h2>Finalité et base légale</h2>
+    <p>Formation des internes au contourage en radiothérapie : gestion des comptes, exercices, calcul du score de Dice, suivi de la progression par les formateurs et statistiques par dossier. Ce traitement relève de la mission d'intérêt public d'enseignement des HCL (article 6.1.e du RGPD).</p>
+    <h2>Données traitées</h2>
+    <ul><li>Identité : nom, prénom, adresse e-mail (identifiant), type de compte.</li>
+      <li>Parcours d'internat : subdivision, année de début, semestres (période, spécialité, terrain de stage).</li>
+      <li>Résultats : scores de Dice et date de chaque validation.</li>
+      <li>Sécurité : mot de passe et code d'activation, conservés uniquement sous forme d'empreinte irréversible.</li></ul>
+    <p>Aucun cookie publicitaire ni outil de mesure d'audience n'est utilisé. Le navigateur conserve seulement ce qui est nécessaire au fonctionnement : la session de l'onglet, les contours en cours et l'affichage des menus.</p>
+    <h2>Destinataires</h2>
+    <p>Les administrateurs de la plateforme (médecins formateurs). Chaque interne ne voit que ses propres résultats. Les données sont stockées chez ${esc(P.hebergeur)}, qui n'y accède que pour l'hébergement. Aucune donnée n'est transmise à d'autres tiers.</p>
+    <h2>Durée de conservation</h2>
+    <p>${esc(P.conservation)}, puis suppression du compte et des résultats. Un administrateur peut supprimer un compte à tout moment.</p>
+    <h2>Vos droits</h2>
+    <p>Vous disposez d'un droit d'accès, de rectification, d'effacement, de limitation et d'opposition. Pour les exercer, adressez-vous à un administrateur de la plateforme ou au délégué à la protection des données des HCL : <a href="mailto:${esc(P.dpo)}">${esc(P.dpo)}</a>.</p>
+    <p>Vous pouvez adresser une réclamation à la CNIL : <a href="https://www.cnil.fr/fr/plaintes" target="_blank" rel="noopener">www.cnil.fr/fr/plaintes</a>.</p>
+  </div>`;
+}
+
 async function route(){
   await sharedP;
   if(current){ current.destroy(); current=null; }
@@ -626,6 +661,7 @@ async function route(){
   document.body.classList.toggle('light',r!=='contourage'); // pages sur fond blanc, visionneuse en console sombre
   const id=arg&&decodeURIComponent(arg);
   window.scrollTo(0,0);
+  if(r==='confidentialite') return renderPrivacy();
   if(ARTIFACT&&!shared) return renderNoStorage();
   const me=Accounts.me;
   if(!me) return renderLogin();
