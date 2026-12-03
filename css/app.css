@@ -251,3 +251,10 @@ details.cat[open]>summary::after{transform:rotate(45deg)}
 details.cat>summary h2{margin:0}
 details.cat[open]>summary{margin-bottom:4px}
 @media (prefers-reduced-motion:reduce){details.cat>summary::after{transition:none}}
+/* contrôle du defacing */
+.ctrl{display:grid;grid-template-columns:repeat(3,minmax(0,1fr));gap:10px}
+.ctrl figure{margin:0;display:grid;gap:4px;align-content:start}
+.ctrl canvas{width:100%;height:auto;background:#121212;border:1px solid var(--line);border-radius:3px;image-rendering:auto}
+.ctrl figcaption{font-size:.76rem;color:var(--muted);text-align:center}
+.check{display:flex;gap:8px;align-items:flex-start;font-size:.88rem;font-weight:500}
+@media (max-width:560px){.ctrl{grid-template-columns:1fr}}

@@ -50,11 +50,20 @@ async function openPdf(d,btn){
 // volume et structures du dossier
 async function loadCase(d,progress,msg){
   if(d.source==='shared') return shared.load(d,progress);
+  if(d.source==='local'){ const f=await Store.getFiles(d.id); if(f&&f.vol) return localVoxCase(d,f); }
   const files=await dossierFiles(d,progress);
   msg('Reconstruction du volume et des structures…'); await new Promise(r=>setTimeout(r,30));
   const fus=(d.source==='local'&&(await Store.getFiles(d.id)).fusions)||[];
   return {V:DICOM.buildVolume(files.images),rois:DICOM.parseRTSS(files.rtss).rois,
     fusions:fus.map(f=>({name:f.name,modality:f.modality,load:async()=>new Uint8Array(await f.data.arrayBuffer())}))};
+}
+// dossier local enregistré sous forme de volume (HU, après defacing) et de contours en coordonnées voxel
+async function localVoxCase(d,f){
+  const [NX,NY,NZ]=d.dims, vol=new Int16Array(await f.vol.arrayBuffer());
+  if(vol.length!==NX*NY*NZ) throw new Error('volume du dossier incohérent');
+  const s=JSON.parse(await f.structs.text());
+  return {V:{NX,NY,NZ,spacing:d.spacing,vol,toIndex:P=>[P[0],P[1],P[2],0]},rois:s.rois.map(r=>({...r,contours:r.contours.map(c=>Float64Array.from(c))})),
+    fusions:(f.fusions||[]).map(x=>({name:x.name,modality:x.modality,load:async()=>new Uint8Array(await x.data.arrayBuffer())}))};
 }
 // fichiers DICOM du dossier sous forme d'ArrayBuffer
 async function dossierFiles(d,progress){
@@ -188,17 +197,67 @@ async function renderHome(){
   page.querySelector('[data-a="account"]').onclick=()=>createAccountModal();
 }
 
+// ---- defacing (js/deface.js) : suppression définitive du visage avant tout enregistrement ----
+// Modifie V et les fusions en place. Retourne {rep, rois} (structures gardées), ou null si l'administrateur annule.
+async function defaceStep(V,rois,fusions,{category,targets}){
+  const {rep,det}=Deface.run(V,rois,fusions);
+  if(rep.applied){ const ext=targets.filter(r=>Deface.isExternal(r.name));
+    if(ext.length) throw new Error(`la structure cible « ${ext.map(r=>r.name).join(', ')} » décrit la peau : elle révélerait la forme du visage et ne peut pas être une cible pour un dossier de la tête`); }
+  const kept=rep.applied?rois.filter(r=>!Deface.isExternal(r.name)):rois;
+  if(!(rep.face||rep.headPresent||/^(Crâne|ORL)$/.test(category))) return {rep,rois:kept};
+  if(!await defaceControl(V,rep,det)) return null;
+  rep.control={by:Accounts.me?Accounts.me.id:null,at:new Date().toISOString()};
+  return {rep,rois:kept};
+}
+// vue de contrôle obligatoire : rendus de surface (face, profil) et coupe sagittale, attestation de l'administrateur
+function defaceControl(V,rep,det){
+  return new Promise(res=>{
+    const P=Deface.PARAMS, pct=x=>(x*100).toFixed(1).replace('.',',')+' %';
+    const sum=rep.applied?`<div>Visage détecté : les voxels du massif facial ont été <b>supprimés définitivement</b> (remplacés par de l'air), de ${P.zoneAbove} mm au-dessus à ${P.zoneBelow} mm en dessous de la pointe du nez, en avant d'un plan situé ${P.cutDepth} mm derrière elle. ${rep.removedBodyVoxels.toLocaleString('fr-FR')} voxels de tissu supprimés.</div>
+      <div class="hint">Structures protégées (marge de ${P.margin} mm) : ${rep.protectedStructures.length?esc(rep.protectedStructures.join(', ')):'aucune dans la zone'}.${rep.droppedStructures.length?' Structures de contour externe retirées du dossier : '+esc(rep.droppedStructures.join(', '))+'.':''}</div>
+      ${rep.warning?`<div class="notice">Les marges de protection conservent ${pct(rep.residual)} des tissus de la zone du visage. Vérifiez soigneusement les vues : si le visage reste reconnaissable, annulez le chargement.</div>`:''}`
+      :`<div class="notice">Aucun visage n'a été détecté automatiquement sur ce scanner. Vérifiez les vues ci-dessous : si un visage est visible, annulez le chargement ; le dossier ne doit pas être mis en ligne en l'état.</div>`;
+    const m=modal(`<h2>Contrôle du defacing</h2>${sum}
+      <div class="ctrl"><figure><canvas data-v="front"></canvas><figcaption>Surface, vue de face</figcaption></figure>
+        <figure><canvas data-v="side"></canvas><figcaption>Surface, vue de profil</figcaption></figure>
+        <figure><canvas data-v="sag"></canvas><figcaption>Coupe sagittale médiane</figcaption></figure></div>
+      <div class="hint">Ces vues reproduisent ce qu'une reconstruction 3D de la peau montrerait à partir des images enregistrées. Rien n'est enregistré avant votre confirmation.</div>
+      <label class="check"><input type="checkbox" data-c> J'ai vérifié les vues de contrôle : aucun visage n'est reconnaissable.</label>
+      <div class="actions"><button class="btn" data-n>Annuler le chargement</button><button class="btn primary" data-y disabled>Confirmer et enregistrer</button></div>`,{wide:true});
+    const zr=Deface.controlRange(V,det);
+    let xs=V.NX>>1;
+    if(det.face){ // milieu de la tête, 60 mm en arrière de la pointe du nez (au-delà de la zone supprimée)
+      const o=(det.noseZ*V.NY+Math.min(V.NY-1,det.noseY+Math.round(60/V.spacing[1])))*V.NX; let n=0,sx=0;
+      for(let x=0;x<V.NX;x++) if(V.vol[o+x]>P.bodyHU){ n++; sx+=x; } if(n) xs=Math.round(sx/n); }
+    Deface.renderSurface(V,m.$('[data-v="front"]'),'front',zr);
+    Deface.renderSurface(V,m.$('[data-v="side"]'),'side',zr);
+    Deface.renderSagittal(V,m.$('[data-v="sag"]'),xs,zr);
+    const c=m.$('[data-c]'), y=m.$('[data-y]');
+    c.onchange=()=>{ y.disabled=!c.checked; };
+    m.$('[data-n]').onclick=()=>{ m.close(); res(false); };
+    y.onclick=()=>{ m.close(); res(true); };
+  });
+}
+
 // dossier enregistré dans ce navigateur -> stockage partagé (même identifiant : historique et contours en cours suivent)
 async function shareLocal(d,btn){
   btn.disabled=true; const t=btn.textContent;
   try{
     btn.textContent='Lecture…';
     const f=await Store.getFiles(d.id); if(!f) throw new Error('fichiers du dossier introuvables dans ce navigateur');
-    const V=DICOM.buildVolume(await Promise.all(f.images.map(b=>b.arrayBuffer()))), rs=DICOM.parseRTSS(await f.rtss.arrayBuffer());
-    const keep=d.structures&&new Set([...d.structures,...d.targets].map(DICOM.normName));
     const {source,...meta}=d; void source;
     const fus=await Promise.all((f.fusions||[]).map(async x=>({name:x.name,modality:x.modality,data:new Uint8Array(await x.data.arrayBuffer())})));
-    await shared.add(meta,V,keep?rs.rois.filter(r=>keep.has(DICOM.normName(r.name))):rs.rois,f.pdf,p=>btn.textContent='Envoi… '+Math.round(p*100)+' %',fus);
+    let V, rois;
+    if(f.vol){ ({V,rois}=await localVoxCase(d,f)); } // volume déjà passé par le defacing
+    else { // dossier ancien (DICOM d'origine dans ce navigateur) : defacing avant l'envoi
+      V=DICOM.buildVolume(await Promise.all(f.images.map(b=>b.arrayBuffer())));
+      const rs=DICOM.parseRTSS(await f.rtss.arrayBuffer()), keep=d.structures&&new Set([...d.structures,...d.targets].map(DICOM.normName));
+      rois=keep?rs.rois.filter(r=>keep.has(DICOM.normName(r.name))):rs.rois;
+      const tn=new Set(d.targets.map(DICOM.normName));
+      const dfc=await defaceStep(V,rois,fus,{category:d.category,targets:rois.filter(r=>tn.has(DICOM.normName(r.name)))});
+      if(!dfc){ btn.disabled=false; btn.textContent=t; return; }
+      rois=dfc.rois; meta.structures=rois.map(r=>r.name); meta.defacing=dfc.rep; meta.spacing=V.spacing; }
+    await shared.add(meta,V,rois,f.pdf,p=>btn.textContent='Envoi… '+Math.round(p*100)+' %',fus);
     await Store.removeDossierFiles(d.id);
     renderHome();
   }catch(e){ btn.disabled=false; btn.textContent=t; await message('Mise en partage impossible',e.message); }
@@ -311,13 +370,19 @@ function uploadForm(){
           fusions.push({name:f.nameEl.value.trim()||[FV.modality,FV.description].filter(Boolean).join(' · ')||lab,modality:FV.modality,data}); }
         catch(e){ errs.push(`${lab} : ${e.message}.`); } }
       if(errs.length) return showErr(errs);
+      // defacing : suppression définitive du visage, puis contrôle visuel obligatoire pour la tête
+      ok.textContent='Defacing des images…'; await new Promise(r=>setTimeout(r,20));
+      let dfc; try{ dfc=await defaceStep(V,rois,fusions,{category,targets}); }catch(e){ return showErr(['Defacing impossible : '+e.message+'.']); }
+      if(!dfc) return; // annulé : rien n'est enregistré (les images seront relues au prochain essai)
+      rois.splice(0,rois.length,...dfc.rois);
       const d={id:'loc-'+Date.now().toString(36)+Math.random().toString(36).slice(2,7),title,category,targets:targets.map(r=>r.name),structures:rois.map(r=>r.name),created:new Date().toISOString(),
-        dims:[V.NX,V.NY,V.NZ],fusions:fusions.map(f=>({name:f.name,modality:f.modality}))};
+        dims:[V.NX,V.NY,V.NZ],spacing:V.spacing,defacing:dfc.rep,fusions:fusions.map(f=>({name:f.name,modality:f.modality}))};
       if(shared){ ok.textContent='Envoi… 0 %';
         await shared.add(d,V,rois,F.pdf,p=>ok.textContent='Envoi… '+Math.round(p*100)+' %',fusions);
         m.close(); renderHome(); return; }
       ok.textContent='Enregistrement…';
-      await Store.addDossier(d,{images:F.images.map(f=>new Blob([f],{type:'application/dicom'})),rtss:new Blob([F.rtss],{type:'application/dicom'}),pdf:new Blob([F.pdf],{type:'application/pdf'}),
+      // le navigateur garde le volume après defacing et les contours, jamais les fichiers DICOM (ni leurs en-têtes)
+      await Store.addDossier(d,{vol:new Blob([V.vol.buffer]),structs:new Blob([JSON.stringify({version:1,rois:Shared.roisToVoxel(rois,V)})],{type:'application/json'}),pdf:new Blob([F.pdf],{type:'application/pdf'}),
         fusions:fusions.map(f=>({name:f.name,modality:f.modality,data:new Blob([f.data])}))});
       m.close(); renderHome();
     }catch(e){ showErr([(shared?'Envoi impossible : ':'Enregistrement impossible dans ce navigateur : ')+e.message]); }
