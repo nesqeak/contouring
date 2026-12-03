@@ -39,12 +39,14 @@ Les dossiers sont classés par localisation tumorale (Crâne, ORL, Sein, Poumon,
 
 Bouton **Ajouter un dossier** (comptes administrateurs). La fenêtre demande le nom du dossier, le type tumoral, les images DICOM (fichiers ou dossier), le fichier structure (RTSTRUCT), et le PDF de l'histoire clinique. Une fois le RTSTRUCT choisi, ses structures s'affichent une par ligne avec deux cases : **Structure à charger** (cochée par défaut, sauf pour une structure sans contour) et **Structure cible**. Une case en haut de la liste coche ou décoche d'un coup toutes les structures à charger. Seules les structures à charger sont ajoutées au dossier. Une cible est toujours chargée : elle est créée vide, sous son nom du RTSTRUCT, pour être contourée, et son contour du fichier sert de référence au Dice.
 
+Avant tout enregistrement, le scanner passe par le **defacing** (section suivante). Pour un scanner de la tête, une vue de contrôle s'affiche et l'administrateur doit attester qu'aucun visage n'est reconnaissable ; « Annuler le chargement » n'enregistre rien.
+
 Le chargement est refusé, avec la liste des erreurs, si un élément manque, si les images ou le RTSTRUCT sont illisibles, si aucune structure n'est cochée comme cible, si deux cibles portent le même nom ou si le contour d'une cible ne recoupe pas les images.
 
 Où le dossier est enregistré dépend de la façon dont la plateforme est servie :
 
 - **Publiée comme Artifact claude.ai (stockage partagé)**, à partir de `artifact.html` : le dossier est visible par toutes les personnes avec qui l'Artifact est partagé. Ses métadonnées vont dans la base partagée de l'Artifact (collection `dossiers`, modifiable par les seuls éditeurs) et ses fichiers dans les assets de l'Artifact. Les assets n'acceptent pas le DICOM : au chargement, le scanner est converti en PNG 16 bits en niveaux de gris (HU + 1024, sans perte, jusqu'à 18 Mo de pixels par image) et le RTSTRUCT en JSON (contours en coordonnées voxel). Seuls les éditeurs de l'Artifact peuvent ajouter ou supprimer un dossier ; le PDF est limité à 20 Mo. Si la page ne peut pas joindre le stockage partagé (Artifact ouvert hors de claude.ai, dans un onglet séparé ou sans être connecté), elle l'indique et désactive l'ajout de dossiers plutôt que de les enregistrer dans le navigateur. Un dossier resté dans le navigateur s'affiche avec la mention « dans ce navigateur uniquement » et un bouton **Mettre en partage** qui l'envoie au stockage partagé, en gardant son historique et les contours en cours.
-- **Site statique (GitHub Pages, serveur local)**, à partir de `index.html` : le dossier est enregistré dans le navigateur qui l'a chargé (IndexedDB), et seulement là. Pour publier un dossier pour tous sur le site statique, l'ajouter au dépôt avec le script :
+- **Site statique (GitHub Pages, serveur local)**, à partir de `index.html` : le dossier est enregistré dans le navigateur qui l'a chargé (IndexedDB), et seulement là, sous forme de volume (HU, après defacing) et de contours en coordonnées voxel : les fichiers DICOM et leurs en-têtes ne sont pas conservés. Les dossiers locaux plus anciens, enregistrés en DICOM, passent par le defacing quand on les met en partage. Pour publier un dossier pour tous sur le site statique, l'ajouter au dépôt avec le script :
 
 ```bash
 python3 scripts/ajouter_dossier.py --id orl-01 --titre "Oropharynx T2N1" --categorie ORL \
@@ -54,7 +56,18 @@ python3 scripts/ajouter_dossier.py --id orl-01 --titre "Oropharynx T2N1" --categ
 
 (`--charger`, facultatif et répétable, limite les structures non cibles affichées ; sans lui, toutes les structures du RTSTRUCT sont chargées.)
 
-Le script copie les fichiers dans `dossiers/orl-01/` et ajoute le dossier à `dossiers/catalogue.json` (le mot de passe y est stocké sous forme d'empreinte SHA-256). Il reste à committer et pousser. Tous les fichiers doivent être anonymisés avant d'être publiés.
+Le script (dépendances : `pip install pydicom numpy`) applique le même defacing, réécrit les en-têtes DICOM à partir d'une liste blanche (UID remplacés, nom du patient « ANONYME », éléments privés retirés), écrit les fichiers dans `dossiers/orl-01/` et ajoute le dossier à `dossiers/catalogue.json` avec le compte rendu du defacing. Pour un scanner de la tête, il écrit d'abord une image de contrôle (`--controle`, par défaut `controle-defacing-<id>.png`, hors du dépôt) et demande une confirmation : sans « o », rien n'est écrit. Il reste à committer et pousser. Le PDF de l'histoire clinique doit être anonymisé avant d'être publié.
+
+### Defacing
+
+Un rendu 3D de la peau d'un scanner de la tête reconstitue un visage reconnaissable. Au chargement, `js/deface.js` (navigateur) ou `scripts/deface.py` (script), qui appliquent le même algorithme déterministe, suppriment donc définitivement les voxels du visage :
+
+1. **Détection** : dans chaque coupe axiale, le point le plus antérieur de la peau (> −400 HU) et la largeur du corps derrière lui. Une coupe de tête mesure 90 à 250 mm de large ; le nez y est une saillie de moins de 45 mm de large à 15 mm du point le plus antérieur, avec au moins 90 mm de large à 50 mm. La pointe du nez est la coupe la plus antérieure parmi au moins 6 mm de coupes répondant à ce critère.
+2. **Suppression** : de 55 mm au-dessus à 80 mm en dessous de la pointe du nez, tous les voxels situés en avant d'un plan coronal placé 30 mm derrière elle prennent la valeur de l'air (−1000 HU), et 0 (« hors champ ») dans les imageries de fusion. Les valeurs d'origine ne sont conservées nulle part.
+3. **Protection** : les structures du dossier (cibles et organes à risque chargés), dilatées de 10 mm dans chaque direction, ne sont pas modifiées. Les structures de contour externe (`BODY`, `External`, `Peau`…) ne sont pas protégées et sont retirées du dossier, car leurs contours décrivent la forme du visage ; elles ne peuvent pas être cibles.
+4. **Contrôle** : vues de surface de face et de profil et coupe sagittale, après defacing ; l'administrateur atteste qu'aucun visage n'est reconnaissable. Une alerte s'affiche si les marges gardent plus de 25 % des tissus de la zone. Si aucun visage n'est détecté sur un scanner de la tête (ou un dossier Crâne ou ORL), la vue s'affiche aussi.
+
+Le compte rendu (version et paramètres, voxels supprimés, structures protégées et retirées, date et auteur du contrôle) est enregistré avec le dossier (champ `defacing`).
 
 Dans les deux cas, les contours en cours et l'historique des scores restent propres à chaque utilisateur, dans son navigateur.
 
@@ -90,6 +103,8 @@ Pour chaque dossier : tableau des Dice par validation, courbes de progression av
 |---|---|
 | `index.html`, `css/app.css` | page et styles |
 | `js/dicom.js` | lecture DICOM, volume CT, RTSTRUCT, rastérisation |
+| `js/deface.js` | defacing : détection du visage, suppression, protection des structures, vue de contrôle |
+| `scripts/deface.py` | defacing et anonymisation DICOM (liste blanche) pour `scripts/ajouter_dossier.py` |
 | `js/viewer.js` | visionneuse, outils de contourage, validation et Dice |
 | `js/history.js` | historique, courbes, export PDF |
 | `js/store.js` | stockage local (IndexedDB) |
